@@ -1,0 +1,150 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: userId (matches auth.uid)
+    // Fields:
+    //   - uid: string (required) - matches auth.uid
+    //   - name: string (required)
+    //   - email: string (required)
+    //   - ffUid: string (optional)
+    //   - diamonds: number (required)
+    //   - referralCode: string (required)
+    //   - referredBy: string (optional)
+    //   - role: string (required) - 'user' or 'admin'
+    //   - isBanned: boolean (required)
+    //   - createdAt: timestamp (required)
+    //   - dailyAdsWatched: number (required)
+    //   - lastAdWatchedAt: timestamp (optional)
+    //
+    // Collection: withdrawals
+    // Document ID: auto-generated
+    // Fields:
+    //   - userId: string (required)
+    //   - amount: number (required)
+    //   - method: string (required) - 'freefire', 'bkash', 'nagad'
+    //   - account: string (required)
+    //   - status: string (required) - 'pending', 'approved', 'rejected'
+    //   - createdAt: timestamp (required)
+    //
+    // Collection: ad_views
+    // Document ID: auto-generated
+    // Fields:
+    //   - userId: string (required)
+    //   - adLink: string (required)
+    //   - reward: number (required)
+    //   - timestamp: timestamp (required)
+    //
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "animebyakash@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function isValidUser(data) {
+      return data.uid is string && data.uid.size() > 0 && data.uid.size() < 100 &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
+             data.email is string && data.email.size() > 0 && data.email.size() < 100 &&
+             data.diamonds is number && data.diamonds >= 0 &&
+             data.referralCode is string && data.referralCode.size() > 0 && data.referralCode.size() < 50 &&
+             data.role in ['user', 'admin'] &&
+             data.isBanned is bool &&
+             data.createdAt is timestamp &&
+             data.dailyAdsWatched is number && data.dailyAdsWatched >= 0 &&
+             (!('ffUid' in data) || (data.ffUid is string && data.ffUid.size() <= 50)) &&
+             (!('referredBy' in data) || (data.referredBy is string && data.referredBy.size() <= 50)) &&
+             (!('lastAdWatchedAt' in data) || data.lastAdWatchedAt is timestamp);
+    }
+
+    function isValidWithdrawal(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() < 100 &&
+             data.amount is number && data.amount >= 200 && data.amount <= 5000 &&
+             data.method in ['freefire', 'bkash', 'nagad'] &&
+             data.account is string && data.account.size() > 0 && data.account.size() < 100 &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidAdView(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() < 100 &&
+             data.adLink is string && data.adLink.size() > 0 && data.adLink.size() < 500 &&
+             data.reward is number && data.reward == 2 &&
+             data.timestamp is timestamp;
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      
+      // Allow create if owner and role is user, or if admin
+      allow create: if isAuthenticated() && isOwner(userId) &&
+                    hasRequiredFields(['uid', 'name', 'email', 'diamonds', 'referralCode', 'role', 'isBanned', 'createdAt', 'dailyAdsWatched']) &&
+                    isValidUser(request.resource.data) &&
+                    request.resource.data.uid == userId &&
+                    ((request.resource.data.role == 'user' && request.resource.data.isBanned == false && request.resource.data.diamonds == 0 && request.resource.data.dailyAdsWatched == 0) || isAdmin());
+      
+      // Allow update if owner (can only update ffUid, dailyAdsWatched, lastAdWatchedAt, diamonds, referredBy) or if admin
+      allow update: if isAuthenticated() && isValidUser(request.resource.data) &&
+                    (
+                      (isOwner(userId) && 
+                       request.resource.data.uid == resource.data.uid &&
+                       request.resource.data.role == resource.data.role &&
+                       request.resource.data.isBanned == resource.data.isBanned &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.referralCode == resource.data.referralCode &&
+                       request.resource.data.email == resource.data.email
+                      ) || 
+                      (
+                        // Allow another user to increment diamonds by 10 (referral reward)
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['diamonds']) &&
+                        request.resource.data.diamonds == resource.data.diamonds + 10
+                      ) ||
+                      isAdmin()
+                    );
+    }
+
+    match /withdrawals/{withdrawalId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.userId || isAdmin());
+      
+      // Allow create if owner and status is pending
+      allow create: if isAuthenticated() &&
+                    hasRequiredFields(['userId', 'amount', 'method', 'account', 'status', 'createdAt']) &&
+                    isValidWithdrawal(request.resource.data) &&
+                    request.resource.data.userId == request.auth.uid &&
+                    request.resource.data.status == 'pending';
+      
+      // Only admin can update withdrawals (approve/reject)
+      allow update: if isAdmin() && isValidWithdrawal(request.resource.data);
+    }
+
+    match /ad_views/{viewId} {
+      allow read: if isAdmin();
+      allow create: if isAuthenticated() &&
+                    hasRequiredFields(['userId', 'adLink', 'reward', 'timestamp']) &&
+                    isValidAdView(request.resource.data) &&
+                    request.resource.data.userId == request.auth.uid;
+    }
+  }
+}
