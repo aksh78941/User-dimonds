@@ -81,7 +81,7 @@ service cloud.firestore {
 
     function isValidWithdrawal(data) {
       return data.userId is string && data.userId.size() > 0 && data.userId.size() < 100 &&
-             data.amount is number && data.amount >= 200 && data.amount <= 5000 &&
+             data.amount is number && data.amount >= 500 && data.amount <= 5000 &&
              data.method in ['freefire', 'bkash', 'nagad'] &&
              data.account is string && data.account.size() > 0 && data.account.size() < 100 &&
              data.status in ['pending', 'approved', 'rejected'] &&

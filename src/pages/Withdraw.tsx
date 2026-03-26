@@ -47,8 +47,8 @@ export function Withdraw() {
     if (!user) return;
 
     const withdrawAmount = parseInt(amount);
-    if (isNaN(withdrawAmount) || withdrawAmount < 200) {
-      toast.error('Minimum withdrawal is 200 diamonds');
+    if (isNaN(withdrawAmount) || withdrawAmount < 500) {
+      toast.error('Minimum withdrawal is 500 diamonds');
       return;
     }
     if (withdrawAmount > 5000) {
@@ -144,11 +144,11 @@ export function Withdraw() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="amount">Amount (Min: 200)</Label>
+              <Label htmlFor="amount">Amount (Min: 500)</Label>
               <Input
                 id="amount"
                 type="number"
-                min="200"
+                min="500"
                 max="5000"
                 placeholder="Enter amount"
                 value={amount}
